@@ -64,12 +64,28 @@ public class NowPlayingWidget extends AppWidgetProvider {
         new Handler(Looper.getMainLooper()).postDelayed(() -> render(app), 400);
     }
 
+    /** What the widget showed last time, so the periodic check can skip redundant redraws. */
+    private static int lastSig;
+
     static void render(Context context) {
+        render(context, true);
+    }
+
+    /** Redraws only if something visible changed. */
+    static void refresh(Context context) {
+        render(context, false);
+    }
+
+    private static void render(Context context, boolean force) {
         Context ctx = context.getApplicationContext();
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         int[] ids = m.getAppWidgetIds(new ComponentName(ctx, NowPlayingWidget.class));
         if (ids.length == 0) return;
         State s = State.current(ctx);
+        int sig = Objects.hash(s.title, s.artist, s.playing, s.live, s.canResume, s.color,
+                System.identityHashCode(s.art));
+        if (!force && sig == lastSig) return;
+        lastSig = sig;
         // The launcher picks the largest entry that fits the widget's current size (dp).
         Map<SizeF, RemoteViews> sizes = new ArrayMap<>();
         sizes.put(new SizeF(100, 40), build(ctx, R.layout.widget_strip, s));   // one row
@@ -170,7 +186,7 @@ public class NowPlayingWidget extends AppWidgetProvider {
     static final class Track {
         private static Track instance;
 
-        String title = "", artist = "";
+        String title = "", artist = "", artUrl = "";
         Bitmap art;
         int color = DEFAULT_COLOR;
         private int artSig;
@@ -181,6 +197,7 @@ public class NowPlayingWidget extends AppWidgetProvider {
                 SharedPreferences p = prefs(ctx);
                 t.title = p.getString("title", "");
                 t.artist = p.getString("artist", "");
+                t.artUrl = p.getString("artUrl", "");
                 t.color = p.getInt("color", DEFAULT_COLOR);
                 t.artSig = p.getInt("sig", 0);
                 File f = artFile(ctx);
@@ -195,36 +212,58 @@ public class NowPlayingWidget extends AppWidgetProvider {
             String title = first(md, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
             String artist = first(md, MediaMetadata.METADATA_KEY_ARTIST,
                     MediaMetadata.METADATA_KEY_ALBUM_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+            String url = artUrl(md);
+            boolean sameTrack = title.equals(t.title) && artist.equals(t.artist);
+
             Bitmap art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
             if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
 
-            boolean sameTrack = title.equals(t.title) && artist.equals(t.artist);
-            if (art == null) {
+            if (art != null) {
+                if (art.getConfig() == Bitmap.Config.HARDWARE) art = art.copy(Bitmap.Config.ARGB_8888, false);
+                int[] px = thumb(art);
+                // Every getMetadata() call hands back a fresh Bitmap, so compare by content.
+                int sig = Arrays.hashCode(px);
+                if (sameTrack && sig == t.artSig && t.art != null && url.equals(t.artUrl)) return;
+                t.art = shrink(art);
+                t.artSig = sig;
+                t.color = backdrop(px);
+            } else if (!url.isEmpty()) {
+                // Spotify gives an address, not a bitmap. Show the saved picture if we have it,
+                // otherwise download it in the background.
+                if (sameTrack && url.equals(t.artUrl) && t.art != null) return;
+                Bitmap cached = ArtCache.read(ctx, url);
+                t.art = cached;
+                t.artSig = 0;
+                t.color = cached != null ? backdrop(thumb(cached)) : DEFAULT_COLOR;
+                if (cached == null) ArtCache.fetch(ctx, url);
+            } else {
                 // Art often arrives a moment after the title; keep the old art only for the same track.
                 if (sameTrack) return;
                 t.art = null;
                 t.artSig = 0;
                 t.color = DEFAULT_COLOR;
-            } else {
-                if (art.getConfig() == Bitmap.Config.HARDWARE) art = art.copy(Bitmap.Config.ARGB_8888, false);
-                int[] px = new int[24 * 24];
-                Bitmap.createScaledBitmap(art, 24, 24, true).getPixels(px, 0, 24, 0, 0, 24, 24);
-                // Every getMetadata() call hands back a fresh Bitmap, so compare by content.
-                int sig = Arrays.hashCode(px);
-                if (sameTrack && sig == t.artSig && t.art != null) return;
-                t.art = shrink(art);
-                t.artSig = sig;
-                t.color = backdrop(px);
             }
             t.title = title;
             t.artist = artist;
+            t.artUrl = url;
             t.save(ctx);
+        }
+
+        /** Called when a background download of [url] finishes. */
+        static void artFetched(Context ctx, String url, Bitmap b) {
+            Track t = get(ctx);
+            if (!url.equals(t.artUrl)) return; // the track changed while the picture was downloading
+            t.art = b;
+            t.artSig = 0;
+            t.color = backdrop(thumb(b));
+            t.save(ctx);
+            render(ctx);
         }
 
         private void save(Context ctx) {
             prefs(ctx).edit().putString("title", title).putString("artist", artist)
-                    .putInt("color", color).putInt("sig", artSig).apply();
+                    .putString("artUrl", artUrl).putInt("color", color).putInt("sig", artSig).apply();
             File f = artFile(ctx);
             if (art == null) {
                 f.delete();
@@ -245,7 +284,25 @@ public class NowPlayingWidget extends AppWidgetProvider {
             return "";
         }
 
-        private static Bitmap shrink(Bitmap b) {
+        private static String artUrl(MediaMetadata md) {
+            for (String k : new String[] {
+                    MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                    MediaMetadata.METADATA_KEY_ART_URI,
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI}) {
+                String v = md.getString(k);
+                if (v != null && !v.isEmpty()) return v;
+            }
+            return "";
+        }
+
+        /** 24x24 pixels, enough to pick the colour and to tell two pictures apart. */
+        private static int[] thumb(Bitmap b) {
+            int[] px = new int[24 * 24];
+            Bitmap.createScaledBitmap(b, 24, 24, true).getPixels(px, 0, 24, 0, 0, 24, 24);
+            return px;
+        }
+
+        static Bitmap shrink(Bitmap b) {
             int max = Math.max(b.getWidth(), b.getHeight());
             if (max <= ART_MAX_PX) return b;
             float k = ART_MAX_PX / (float) max;

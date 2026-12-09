@@ -6,7 +6,7 @@
     android:minResizeWidth="180dp"
     android:minResizeHeight="50dp"
     android:resizeMode="horizontal|vertical"
-    android:updatePeriodMillis="0"
+    android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_art"
     android:previewLayout="@layout/widget_art"
     android:description="@string/widget_description"

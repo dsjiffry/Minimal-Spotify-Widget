@@ -1,8 +1,12 @@
 package com.nowplaying.widget;
 
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -26,10 +30,28 @@ public class MediaListener extends NotificationListenerService {
     private final Runnable push = () -> NowPlayingWidget.render(this);
     private MediaSessionManager sessions;
 
+    /**
+     * Safety net: if a callback is ever missed (session swapped, listener dropped for a while),
+     * re-find Spotify's session and redraw when anything differs. Cheap: it draws only on change.
+     */
+    private static final long POLL_MS = 5000;
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            resync();
+            NowPlayingWidget.refresh(MediaListener.this);
+            handler.postDelayed(this, POLL_MS);
+        }
+    };
+
     private final MediaController.Callback callback = new MediaController.Callback() {
         @Override public void onMetadataChanged(MediaMetadata metadata) { schedule(); }
-        @Override public void onPlaybackStateChanged(PlaybackState state) { schedule(); }
-        @Override public void onSessionDestroyed() { attach(null); }
+        @Override public void onPlaybackStateChanged(PlaybackState state) {
+            // Media callbacks let an app start a foreground service from the background.
+            KeepAliveService.start(MediaListener.this);
+            schedule();
+        }
+        // Not attach(null): a replacement session may already be attached, and this must not drop it.
+        @Override public void onSessionDestroyed() { resync(); }
     };
 
     private final MediaSessionManager.OnActiveSessionsChangedListener onSessions = this::attach;
@@ -73,11 +95,53 @@ public class MediaListener extends NotificationListenerService {
         } catch (SecurityException e) {
             attach(null);
         }
+        watchScreen(true);
+        KeepAliveService.start(this);
+        handler.removeCallbacks(poll);
+        handler.postDelayed(poll, POLL_MS);
     }
 
     @Override public void onListenerDisconnected() {
+        handler.removeCallbacks(poll);
+        watchScreen(false);
         if (sessions != null) sessions.removeOnActiveSessionsChangedListener(onSessions);
         attach(null);
+        // Android can drop a listener (battery management, process restarts); ask to be bound again.
+        try {
+            requestRebind(component(this));
+        } catch (RuntimeException ignored) {
+            // Access was revoked: nothing to rebind.
+        }
+    }
+
+    /** Screen turning on: re-find the session and redraw before the user even unlocks. */
+    private final BroadcastReceiver screenOn = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            resync();
+            schedule();
+        }
+    };
+    private boolean screenOnRegistered;
+
+    private void watchScreen(boolean on) {
+        if (on == screenOnRegistered) return;
+        if (on) {
+            IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOn, f, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenOn, f);
+        } else {
+            unregisterReceiver(screenOn);
+        }
+        screenOnRegistered = on;
+    }
+
+    private void resync() {
+        if (sessions == null) return;
+        try {
+            attach(sessions.getActiveSessions(component(this)));
+        } catch (SecurityException ignored) {
+            // Access revoked; onListenerDisconnected follows.
+        }
     }
 
     private void attach(List<MediaController> list) {

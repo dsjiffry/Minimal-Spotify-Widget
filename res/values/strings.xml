@@ -16,4 +16,8 @@
     <string name="status_ok">Notification access granted. Add the widget from your home screen\'s widget picker, or use the button below.</string>
     <string name="grant">Allow notification access</string>
     <string name="add">Add widget to home screen</string>
+    <string name="keepalive_channel">Widget sync</string>
+    <string name="keepalive_title">Now Playing widget is running</string>
+    <string name="keepalive_text">Stops Android from pausing the widget, so it stays current. Safe to hide.</string>
+    <string name="update_to">Download update %1$s</string>
 </resources>

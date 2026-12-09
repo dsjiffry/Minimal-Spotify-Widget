@@ -1,9 +1,13 @@
 package com.nowplaying.widget;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
@@ -39,6 +43,13 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         boolean access = MediaListener.hasAccess(this);
+        if (access) {
+            KeepAliveService.start(this); // the app is visible here, so Android allows it
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+            }
+        }
         ((TextView) findViewById(R.id.status)).setText(access ? R.string.status_ok : R.string.status_needed);
         findViewById(R.id.grant).setVisibility(access ? View.GONE : View.VISIBLE);
 
@@ -47,5 +58,13 @@ public class MainActivity extends Activity {
         NowPlayingWidget.State s = NowPlayingWidget.State.current(this);
         preview.addView(NowPlayingWidget.build(this, R.layout.widget_art, s).apply(this, preview));
         NowPlayingWidget.render(this);
+
+        Button update = findViewById(R.id.update);
+        UpdateChecker.check(this, (version, apkUrl) -> {
+            if (isDestroyed()) return;
+            update.setText(getString(R.string.update_to, version));
+            update.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))));
+            update.setVisibility(View.VISIBLE);
+        });
     }
 }

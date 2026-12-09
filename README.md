@@ -1,7 +1,7 @@
 # Minimal Spotify Widget
 
 A minimal Android home screen widget for the official Spotify app: album art, previous,
-play/pause and next, and nothing else. No playlists, no account, no network access.
+play/pause and next, and nothing else. No playlists, no account, no tracking.
 Unofficial; installs as "Now Playing Widget".
 
 **Why:** Spotify's own widgets also show playlists, which got annoying. This one shows only
@@ -15,6 +15,10 @@ what's playing and the buttons to control it.
 - Remembers the last track, so it still shows it after Spotify is closed or the phone restarts.
 - Play brings Spotify back in the background if it was closed, without opening it.
 - The backdrop colour is taken from the album art.
+- Album art is saved on the phone, so it still shows after Spotify is closed.
+- Stays in sync after a long drive or idle spell: a silent foreground service keeps Android's
+  app freezer from pausing the widget, which otherwise leaves it on an old song.
+- The setup screen tells you when a newer release is on GitHub and links to the APK.
 
 Requires Android 12 or newer and the Spotify app.
 
@@ -22,7 +26,12 @@ Requires Android 12 or newer and the Spotify app.
 
 Android lets an app read another app's media session (track, artwork, play state) only if it
 holds **notification access**. The widget uses that access for Spotify's media session and
-nothing else; it does not read or store notifications, and the app has no internet permission.
+nothing else; it does not read or store notifications.
+
+The only network use is downloading album art when Spotify gives an address instead of a
+picture, and asking GitHub's public API for the latest release when you open the app. Nothing
+about you or your listening is sent. A silent, minimised notification ("Now Playing widget is
+running") belongs to the foreground service; it can be hidden from the notification settings.
 
 When Spotify has no session, play tries, in order: Spotify's media browser service (the route
 Android's own "resume" media card uses), then a media play key, which Android delivers to

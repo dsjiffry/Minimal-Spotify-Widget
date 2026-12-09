@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nowplaying.widget"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="5"
+    android:versionName="1.2.0">
+
+    <!-- Album art download and the update check on GitHub. Nothing else goes over the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- A silent foreground service keeps Android's app freezer from pausing the widget's process.
+         Boot/update receivers restart it; the notification permission lets its notice show. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- minSdk 31: sized RemoteViews, rounded widget corners, clipToOutline in widget layouts. -->
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34" />
@@ -34,6 +44,20 @@
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
         </receiver>
+
+        <receiver android:name=".WakeReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.USER_PRESENT" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service android:name=".KeepAliveService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the widget's process running so it can follow Spotify's media session" />
+        </service>
 
         <!-- Notification access is the only way a third-party app may read another app's
              media session (track, album art, playback state). Notifications themselves are ignored. -->
